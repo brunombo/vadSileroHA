@@ -1,0 +1,15 @@
+[package]
+name = "vad-silero-ha"
+version = "0.1.0"
+edition = "2021"
+description = "Add-on Home Assistant : détection de parole avec Silero VAD"
+publish = false
+
+[dependencies]
+serde_json = "1"
+# Embarque le modèle Silero VAD v5 (ONNX) ; ONNX Runtime est téléchargé à la compilation.
+voice_activity_detector = "=0.2.1"
+
+[profile.release]
+lto = true
+strip = true

@@ -1,0 +1,27 @@
+name: "VAD Silero"
+version: "0.1.0"
+slug: "vad_silero"
+description: "Détecte que des personnes parlent (Silero VAD) et publie un capteur binaire"
+url: "https://github.com/brunombo/vadSileroHA"
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+audio: true
+homeassistant_api: true
+options:
+  entity_id: "binary_sensor.parole_detectee"
+  threshold: 0.5
+  min_silence_ms: 300
+  window_s: 30
+  min_speech_s: 4
+  debug: false
+schema:
+  entity_id: "match(^binary_sensor\\.[a-z0-9_]+$)"
+  threshold: "float(0.05,0.95)"
+  min_silence_ms: "int(32,5000)"
+  window_s: "int(5,600)"
+  min_speech_s: "float(0.1,120)"
+  device: "str?"
+  debug: bool
