@@ -134,6 +134,15 @@ fn spawn_publisher(token: String, entity_id: String) -> Sender<String> {
     tx
 }
 
+/// Heure UTC « HH:MM:SS » (le conteneur n'a pas de fuseau ; Paris = UTC+1 l'hiver).
+fn utc_hms() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+        % 86_400;
+    format!("{:02}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
 fn publish(tx: &Sender<String>, det: &Detector) {
     let _ = tx.send(ha::state_body(det.present(), det.speech_seconds()));
 }
@@ -163,6 +172,7 @@ fn capture(
     let mut frame = [0i16; CHUNK];
     let mut last_publish = Instant::now();
     let (mut peak, mut count) = (0.0f32, 0u32);
+    let mut present_since: Option<Instant> = None;
 
     let result = loop {
         if let Err(e) = out.read_exact(&mut bytes) {
@@ -178,15 +188,26 @@ fn capture(
         let prob = vad.predict(frame);
 
         if let Some(present) = det.push(prob) {
-            eprintln!(
-                "[vad] {} (parole cumulée {:.1} s)",
-                if present {
-                    "parole détectée"
-                } else {
-                    "fin de parole"
-                },
-                det.speech_seconds()
-            );
+            // Le cumul vaut toujours ≈ min_speech_s à la détection : il ne
+            // mesure pas la durée réelle. La probabilité et la durée de
+            // présence servent à calibrer `threshold` et `min_speech_s`.
+            let (peak, mean) = det.window_stats();
+            if present {
+                present_since = Some(Instant::now());
+                eprintln!(
+                    "[vad] {} UTC parole détectée (cumul {:.1} s sur {} s ; proba max {peak:.2} ; proba moy. {mean:.2})",
+                    utc_hms(),
+                    det.speech_seconds(),
+                    opts.window_s
+                );
+            } else {
+                let duration = present_since.take().map_or(0, |t| t.elapsed().as_secs());
+                eprintln!(
+                    "[vad] {} UTC fin de parole (présence {duration} s ; cumul {:.1} s ; proba max {peak:.2})",
+                    utc_hms(),
+                    det.speech_seconds()
+                );
+            }
             publish(tx, det);
             last_publish = Instant::now();
         } else if last_publish.elapsed() >= HEARTBEAT {

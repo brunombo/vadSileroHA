@@ -27,6 +27,8 @@ pub struct Detector {
     min_speech_frames: usize,
     window_len: usize,
     window: VecDeque<bool>,
+    /// Probabilités Silero des trames de la fenêtre (pour le diagnostic).
+    probs: VecDeque<f32>,
     speech_in_window: usize,
     triggered: bool,
     silence_frames: Option<u32>,
@@ -44,6 +46,7 @@ impl Detector {
             min_speech_frames: (c.min_speech_s / frame_s).ceil().max(1.0) as usize,
             window_len,
             window: VecDeque::with_capacity(window_len + 1),
+            probs: VecDeque::with_capacity(window_len + 1),
             speech_in_window: 0,
             triggered: false,
             silence_frames: None,
@@ -73,11 +76,15 @@ impl Detector {
         }
 
         self.window.push_back(self.triggered);
+        self.probs.push_back(prob);
         if self.triggered {
             self.speech_in_window += 1;
         }
-        if self.window.len() > self.window_len && self.window.pop_front() == Some(true) {
-            self.speech_in_window -= 1;
+        if self.window.len() > self.window_len {
+            self.probs.pop_front();
+            if self.window.pop_front() == Some(true) {
+                self.speech_in_window -= 1;
+            }
         }
 
         let present = self.speech_in_window >= self.min_speech_frames;
@@ -96,6 +103,18 @@ impl Detector {
     /// Parole cumulée dans la fenêtre, en secondes.
     pub fn speech_seconds(&self) -> f32 {
         self.speech_in_window as f32 * FRAME_MS as f32 / 1000.0
+    }
+
+    /// Probabilité maximale et probabilité moyenne des trames au-dessus du
+    /// seuil, sur la fenêtre. Sert à calibrer `threshold` après un faux positif.
+    pub fn window_stats(&self) -> (f32, f32) {
+        let peak = self.probs.iter().copied().fold(0.0, f32::max);
+        let (sum, n) = self
+            .probs
+            .iter()
+            .filter(|&&p| p >= self.threshold)
+            .fold((0.0, 0u32), |(s, n), &p| (s + p, n + 1));
+        (peak, if n > 0 { sum / n as f32 } else { 0.0 })
     }
 }
 
@@ -183,6 +202,30 @@ mod tests {
             d.push(0.4);
         }
         assert!(d.present());
+    }
+
+    #[test]
+    fn stats_de_fenetre_max_et_moyenne_au_dessus_du_seuil() {
+        let mut d = Detector::new(&cfg());
+        d.push(0.9);
+        d.push(0.7);
+        d.push(0.1);
+        let (peak, mean) = d.window_stats();
+        assert!((peak - 0.9).abs() < 1e-6);
+        // moyenne des seules trames >= 0,5 : (0,9 + 0,7) / 2
+        assert!((mean - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stats_oublient_les_trames_sorties_de_la_fenetre() {
+        let mut d = Detector::new(&cfg());
+        d.push(0.99);
+        for _ in 0..frames(31.0) {
+            d.push(0.02);
+        }
+        let (peak, mean) = d.window_stats();
+        assert!(peak < 0.5, "peak = {peak}");
+        assert_eq!(mean, 0.0);
     }
 
     #[test]
